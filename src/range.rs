@@ -94,6 +94,16 @@ impl BoundSet {
         Self::new(Bound::lower(), Bound::upper()).unwrap()
     }
 
+    /// A set that matches no version: `<0.0.0-0`, the lowest possible
+    /// SemVer version, as npm writes an unsatisfiable comparator.
+    fn none() -> Self {
+        Self::new(
+            Bound::lower(),
+            Bound::Upper(Predicate::Excluding(Version::from((0, 0, 0, 0)))),
+        )
+        .unwrap()
+    }
+
     fn at_least(p: Predicate) -> Option<Self> {
         BoundSet::new(Bound::Lower(p), Bound::upper())
     }
@@ -1690,6 +1700,29 @@ mod satisfies_ranges_tests {
         refute!(parsed.satisfies(&(1, 2, 2).into()), "patch too low");
         refute!(parsed.satisfies(&(1, 2, 3).into()), "exact");
         assert!(parsed.satisfies(&(1, 2, 4).into()), "above");
+    }
+
+    #[test]
+    fn wildcard_with_operator() {
+        // npm turns an `x`, `X` or `*` major into `*`, whatever the operator:
+        // `=`, `>=` and `<=` match every version, `>` and `<` match none.
+        for (range, expected) in [
+            ("=*", true),
+            ("= x", true),
+            ("=X.x.x", true),
+            ("<=*", true),
+            ("<= x.x", true),
+            (">=*", true),
+            (">*", false),
+            ("> x", false),
+            ("<*", false),
+            ("<2.1.1 <=x", true),
+            (">2.1.1 >x", false),
+            (">*  || 1.2.3", true),
+        ] {
+            let parsed = Range::parse(range).expect(range);
+            assert_eq!(parsed.satisfies(&(1, 2, 3).into()), expected, "{range}");
+        }
     }
 
     #[test]
