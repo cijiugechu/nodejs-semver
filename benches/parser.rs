@@ -21,6 +21,7 @@ const VERSION_FALLBACK_ATTEMPT_CASES: &[(&str, &str)] = &[
 
 const RANGE_CASES: &[(&str, &str)] = &[
     ("exact", "1.2.3"),
+    ("exact_prerelease", "19.0.0-rc.1"),
     ("comparator", ">=1.2.3-rc.4"),
     ("and", ">=1.2.3 <2.0.0"),
     ("or", ">=18 <20 || >=22"),
@@ -361,6 +362,17 @@ fn bench_version_parse(c: &mut Criterion) {
     group.finish();
 }
 
+// Include the cost of materializing owned prerelease and build identifiers.
+fn bench_version_parts(c: &mut Criterion) {
+    let mut group = c.benchmark_group("version_parse_into_parts");
+    for (name, input) in VERSION_CASES {
+        group.bench_with_input(BenchmarkId::from_parameter(name), input, |b, input| {
+            b.iter(|| black_box(Version::parse(black_box(*input)).unwrap().into_parts()));
+        });
+    }
+    group.finish();
+}
+
 fn bench_range_parse(c: &mut Criterion) {
     let mut group = c.benchmark_group("range_parse");
 
@@ -526,6 +538,7 @@ fn bench_package_manager_corpus(c: &mut Criterion) {
 criterion_group!(
     benches,
     bench_version_parse,
+    bench_version_parts,
     bench_version_parse_fallback_attempt,
     bench_range_parse,
     bench_range_parse_fallback_attempt,

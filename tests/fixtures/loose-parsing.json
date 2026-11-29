@@ -7,47 +7,47 @@
   {
     "input": "1.2.3!",
     "range": null,
-    "version": "1.2.3"
+    "version": null
   },
   {
     "input": "1.2.3.4",
     "range": null,
-    "version": "1.2.3"
+    "version": null
   },
   {
     "input": "1.2.3-",
     "range": null,
-    "version": "1.2.3"
+    "version": null
   },
   {
     "input": "1.2.3+",
     "range": null,
-    "version": "1.2.3"
+    "version": null
   },
   {
     "input": "1.2.3-a.",
     "range": null,
-    "version": "1.2.3-a"
+    "version": null
   },
   {
     "input": "1.2.3-a..b",
     "range": null,
-    "version": "1.2.3-a"
+    "version": null
   },
   {
     "input": "1.2.3-a+",
     "range": null,
-    "version": "1.2.3-a"
+    "version": null
   },
   {
     "input": "1.2.3-a+b.",
     "range": null,
-    "version": "1.2.3-a+b"
+    "version": null
   },
   {
     "input": "1.2.3+a..b",
     "range": null,
-    "version": "1.2.3+a"
+    "version": null
   },
   {
     "input": "1.2.3beta",
@@ -67,22 +67,22 @@
   {
     "input": "1.2.3-Ł",
     "range": "1.2.3-Ł",
-    "version": "1.2.3-Ł"
+    "version": null
   },
   {
     "input": "1.2.3+İ",
     "range": "1.2.3+İ",
-    "version": "1.2.3+İ"
+    "version": null
   },
   {
     "input": "1.2.3-中",
     "range": null,
-    "version": "1.2.3"
+    "version": null
   },
   {
     "input": "1.2.3-aŁ",
     "range": "1.2.3-aŁ",
-    "version": "1.2.3-a"
+    "version": null
   },
   {
     "input": "v\t1.2.3",
@@ -102,12 +102,12 @@
   {
     "input": "\n1.2.3!",
     "range": null,
-    "version": "1.2.3"
+    "version": null
   },
   {
     "input": "1.2.3\nfoo",
     "range": "1.2.3",
-    "version": "1.2.3"
+    "version": null
   },
   {
     "input": "foo >= 1.2.3",
@@ -137,7 +137,7 @@
   {
     "input": "1.2.3 ||",
     "range": "1.2.3",
-    "version": "1.2.3"
+    "version": null
   },
   {
     "input": "|| 1.2.3",
@@ -147,12 +147,12 @@
   {
     "input": "1.2.3 || || 2.3.4",
     "range": "1.2.3||2.3.4",
-    "version": "1.2.3"
+    "version": null
   },
   {
     "input": "1.2.3 | 2.3.4",
     "range": "1.2.3||2.3.4",
-    "version": "1.2.3"
+    "version": null
   },
   {
     "input": "~1.y 1.2.3",
@@ -162,7 +162,7 @@
   {
     "input": "1.2.3 ~1.y",
     "range": "1.2.3",
-    "version": "1.2.3"
+    "version": null
   },
   {
     "input": "1.2.x-a",
@@ -181,7 +181,7 @@
   },
   {
     "input": "<= 1.2",
-    "range": "<=1.2.900719925474099",
+    "range": "<=1.2.9007199254740991",
     "version": null
   },
   {
@@ -222,7 +222,7 @@
   {
     "input": "1.2.3+lower - 2.3.4+upper",
     "range": ">=1.2.3+lower <=2.3.4+upper",
-    "version": "1.2.3+lower"
+    "version": null
   },
   {
     "input": " - 2.3.4",
@@ -236,12 +236,12 @@
   },
   {
     "input": "1.2.3 - *",
-    "range": null,
-    "version": "1.2.3"
+    "range": ">=1.2.3",
+    "version": null
   },
   {
     "input": "~* || 1.2.3",
-    "range": "1.2.3",
+    "range": "*",
     "version": null
   },
   {
@@ -272,12 +272,12 @@
   {
     "input": "900719925474099.0.0!",
     "range": null,
-    "version": "900719925474099.0.0"
+    "version": null
   },
   {
     "input": "900719925474100.0.0",
-    "range": null,
-    "version": null
+    "range": "900719925474100.0.0",
+    "version": "900719925474100.0.0"
   },
   {
     "input": "18446744073709551616.0.0",
@@ -291,8 +291,8 @@
   },
   {
     "input": "1.2.900719925474100",
-    "range": null,
-    "version": null
+    "range": "1.2.900719925474100",
+    "version": "1.2.900719925474100"
   },
   {
     "input": "1.18446744073709551616.2",
@@ -302,6 +302,6 @@
   {
     "input": "1.2.3-\u0000",
     "range": null,
-    "version": "1.2.3"
+    "version": null
   }
 ]

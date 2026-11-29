@@ -1,14 +1,13 @@
 use std::cmp::{Ord, Ordering, PartialOrd};
 use std::convert::TryFrom;
 use std::fmt;
-use std::ops::Deref;
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize, de::Deserializer, ser::Serializer};
 use smallvec::SmallVec;
 use thiserror::Error;
 
-use crate::{Identifier, SemverError, Version, scan};
+use crate::{Identifier, MAX_SAFE_INTEGER, SemverError, Version, scan};
 
 mod fast;
 mod loose;
@@ -47,26 +46,6 @@ fn is_single_token(input: &str) -> bool {
     true
 }
 
-// Avoid trimming on the common path where neither edge byte can start whitespace.
-fn trim_range_edges_if_needed(input: &str) -> &str {
-    let bytes = input.as_bytes();
-    let (Some(first), Some(last)) = (bytes.first(), bytes.last()) else {
-        return input;
-    };
-
-    if scan::may_start_whitespace(*first) || scan::may_start_whitespace(*last) {
-        trim_range_edges(input)
-    } else {
-        input
-    }
-}
-
-#[cold]
-#[inline(never)]
-fn trim_range_edges(input: &str) -> &str {
-    scan::trim(input)
-}
-
 // Expects trimmed input. Empty `||` ranges are rare; only enter the split/trim
 // check when the first byte can actually start that form.
 fn is_empty_range(input: &str) -> bool {
@@ -85,46 +64,34 @@ fn is_empty_or_range(input: &str) -> bool {
 
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 struct BoundSet {
-    bounds: Box<BoundPair>,
-}
-
-#[derive(Clone, Debug, Eq, PartialEq, Hash)]
-struct BoundPair {
+    stable_interval: Option<std::ops::Range<u64>>,
     upper: Bound,
     lower: Bound,
 }
 
-impl Deref for BoundSet {
-    type Target = BoundPair;
-
-    fn deref(&self) -> &Self::Target {
-        self.bounds.as_ref()
-    }
-}
-
 impl BoundSet {
     fn new(lower: Bound, upper: Bound) -> Option<Self> {
-        use Bound::*;
-        use Predicate::*;
-
-        match (lower, upper) {
-            (Lower(Excluding(v1)), Upper(Including(v2)))
-            | (Lower(Including(v1)), Upper(Excluding(v2)))
-                if v1 == v2 =>
-            {
-                None
-            }
-            (Lower(Including(v1)), Upper(Including(v2))) if v1 == v2 => Some(Self {
-                bounds: Box::new(BoundPair {
-                    lower: Lower(Including(v1)),
-                    upper: Upper(Including(v2)),
-                }),
-            }),
-            (lower, upper) if lower < upper => Some(Self {
-                bounds: Box::new(BoundPair { lower, upper }),
-            }),
-            _ => None,
+        // Expanding a partial range can increment a component past the parser's limit.
+        if !lower.within_safe_integer_limit() || !upper.within_safe_integer_limit() {
+            return None;
         }
+
+        if lower >= upper {
+            return None;
+        }
+        let stable_interval = lower
+            .stable_cutoff()
+            .zip(upper.stable_cutoff())
+            .map(|(lo, hi)| lo..hi);
+        Some(Self {
+            lower,
+            upper,
+            stable_interval,
+        })
+    }
+
+    fn any() -> Self {
+        Self::new(Bound::lower(), Bound::upper()).unwrap()
     }
 
     fn at_least(p: Predicate) -> Option<Self> {
@@ -142,9 +109,18 @@ impl BoundSet {
         )
     }
 
+    #[inline]
     fn satisfies(&self, version: &Version, include_prerelease: bool) -> bool {
         use Bound::*;
         use Predicate::*;
+
+        if let (crate::VersionCore::Packed(key), Some(interval)) =
+            (&version.core, &self.stable_interval)
+        {
+            if !version.is_prerelease() {
+                return interval.contains(key);
+            }
+        }
 
         let lower_bound = match &self.lower {
             Lower(Including(lower)) => lower <= version,
@@ -156,6 +132,10 @@ impl BoundSet {
             ),
         };
 
+        if !lower_bound {
+            return false;
+        }
+
         let upper_bound = match &self.upper {
             Upper(Including(upper)) => version <= upper,
             Upper(Excluding(upper)) => version < upper,
@@ -166,7 +146,7 @@ impl BoundSet {
             ),
         };
 
-        if !lower_bound || !upper_bound {
+        if !upper_bound {
             return false;
         }
 
@@ -177,11 +157,7 @@ impl BoundSet {
                 _ => None,
             };
             if let Some(lower_version) = lower_version {
-                if lower_version.is_prerelease()
-                    && version.major == lower_version.major
-                    && version.minor == lower_version.minor
-                    && version.patch == lower_version.patch
-                {
+                if lower_version.is_prerelease() && version.core == lower_version.core {
                     return true;
                 }
             }
@@ -192,11 +168,7 @@ impl BoundSet {
                 _ => None,
             };
             if let Some(upper_version) = upper_version {
-                if upper_version.is_prerelease()
-                    && version.major == upper_version.major
-                    && version.minor == upper_version.minor
-                    && version.patch == upper_version.patch
-                {
+                if upper_version.is_prerelease() && version.core == upper_version.core {
                     return true;
                 }
             }
@@ -344,6 +316,37 @@ impl Bound {
         match self {
             Lower(p) => p,
             Upper(p) => p,
+        }
+    }
+
+    // Convert endpoints to a half-open interval for stable releases. A stable
+    // release is greater than every prerelease on the same core tuple.
+    fn stable_cutoff(&self) -> Option<u64> {
+        use Bound::*;
+        use Predicate::*;
+        let (v, advance_past_release) = match self {
+            Lower(Unbounded) => return Some(0),
+            Upper(Unbounded) => return Some(u64::MAX),
+            Lower(Including(v)) | Upper(Excluding(v)) => (v, false),
+            Lower(Excluding(v)) | Upper(Including(v)) => (v, true),
+        };
+        match v.core {
+            crate::VersionCore::Packed(key) => {
+                Some(key + u64::from(advance_past_release && !v.is_prerelease()))
+            }
+            crate::VersionCore::Wide(_) => None,
+        }
+    }
+
+    fn within_safe_integer_limit(&self) -> bool {
+        let (Bound::Lower(predicate) | Bound::Upper(predicate)) = self;
+        match predicate {
+            Predicate::Including(v) | Predicate::Excluding(v) => {
+                v.major() <= MAX_SAFE_INTEGER
+                    && v.minor() <= MAX_SAFE_INTEGER
+                    && v.patch() <= MAX_SAFE_INTEGER
+            }
+            Predicate::Unbounded => true,
         }
     }
 
@@ -591,6 +594,20 @@ impl Range {
         (!bound_sets.is_empty()).then(|| Self(SmallVec::from_vec(bound_sets)))
     }
 
+    // npm reduces a disjunction containing an unconstrained branch to that branch,
+    // including when another branch explicitly matches a prerelease.
+    fn from_parsed_sets(mut sets: SmallVec<[BoundSet; 1]>) -> Option<Self> {
+        if sets.len() > 1 {
+            if let Some(index) = sets
+                .iter()
+                .position(|s| s.lower == Bound::lower() && s.upper == Bound::upper())
+            {
+                return Some(Self::from_bound_set(sets.swap_remove(index)));
+            }
+        }
+        (!sets.is_empty()).then_some(Self(sets))
+    }
+
     fn append_bound_sets_to(self, bound_sets: &mut Vec<BoundSet>) {
         bound_sets.extend(self.0);
     }
@@ -603,7 +620,7 @@ impl Range {
     Parse a range from a string.
     */
     pub fn parse<S: AsRef<str>>(input: S) -> Result<Self, SemverError> {
-        let input = trim_range_edges_if_needed(input.as_ref());
+        let input = scan::trim(input.as_ref());
 
         if is_empty_range(input) {
             return Ok(Self::any());
@@ -624,12 +641,13 @@ impl Range {
     Creates a new range that matches any version.
     */
     pub fn any() -> Self {
-        Self::from_bound_set(BoundSet::new(Bound::lower(), Bound::upper()).unwrap())
+        Self::from_bound_set(BoundSet::any())
     }
 
     /**
     Returns true if `version` is satisfied by this range.
     */
+    #[inline]
     pub fn satisfies(&self, version: &Version) -> bool {
         self.satisfies_with_prerelease(version, false)
     }
@@ -640,6 +658,7 @@ impl Range {
     This behaves like [Range::satisfies], but will also consider pre-release
     versions even if the range itself does not specify a matching pre-release.
     */
+    #[inline]
     pub fn satisfies_with_prerelease(&self, version: &Version, include_prerelease: bool) -> bool {
         self.0
             .iter()
@@ -743,7 +762,7 @@ impl Range {
                         if v.is_prerelease() {
                             v.push_pre_release(Identifier::Numeric(0))
                         } else {
-                            v.patch += 1;
+                            v.core = crate::VersionCore::new(v.major(), v.minor(), v.patch() + 1);
                         }
                         Some(v)
                     }
@@ -1824,7 +1843,7 @@ mod tests {
 
     #[test]
     fn detects_empty_ranges() {
-        let is_empty = |input| is_empty_range(trim_range_edges_if_needed(input));
+        let is_empty = |input| is_empty_range(scan::trim(input));
         assert!(is_empty(""));
         assert!(is_empty("   "));
         assert!(is_empty("\u{2003}"));
@@ -1869,7 +1888,7 @@ mod tests {
         single_sided_lower_equals_bound_2 => [">=0.1.97", ">=0.1.97"],
         single_sided_lower_bound => [">1.0.0", ">1.0.0"],
         single_sided_upper_equals_bound => ["<=2.0.0", "<=2.0.0"],
-        single_sided_upper_equals_bound_with_minor => ["<=2.0", "<=2.0.900719925474099"],
+        single_sided_upper_equals_bound_with_minor => ["<=2.0", "<=2.0.9007199254740991"],
         single_sided_upper_bound => ["<2.0.0", "<2.0.0"],
         major_and_minor => ["2.3", ">=2.3.0 <2.4.0-0"],
         major_dot_x => ["2.x", ">=2.0.0 <3.0.0-0"],
@@ -1899,9 +1918,9 @@ mod tests {
         either_x_version_works => ["1.2.x || 2.x", ">=1.2.0 <1.3.0-0||>=2.0.0 <3.0.0-0"],
         either_asterisk_version_works => ["1.2.* || 2.*", ">=1.2.0 <1.3.0-0||>=2.0.0 <3.0.0-0"],
         one_two_three_or_greater_than_four => ["1.2.3 || >4", "1.2.3||>=5.0.0"],
-        any_version_asterisk => ["*", ">=0.0.0"],
-        any_version_x => ["x", ">=0.0.0"],
-        any_version_upper_x => ["X", ">=0.0.0"],
+        any_version_asterisk => ["*", "*"],
+        any_version_x => ["x", "*"],
+        any_version_upper_x => ["X", "*"],
         greater_than_equals_x => [">=x", ">=0.0.0"],
         whitespace_1 => [">= 1.0.0", ">=1.0.0"],
         whitespace_2 => [">=  1.0.0", ">=1.0.0"],

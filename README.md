@@ -88,6 +88,8 @@ dependency requirements: npm and Cargo requirements are not interchangeable.
 
 ## Performance
 
+### Published 7.0.0 compared with the node-semver crate
+
 The following compares the Rust crates **`nodejs-semver` 7.0.0** and
 **`node-semver` 2.2.0**, their latest stable releases on crates.io as of
 2026-10-04 ([nodejs-semver](https://crates.io/crates/nodejs-semver),
@@ -108,6 +110,36 @@ slope point estimates per operation; speedup is `node-semver / nodejs-semver`
 | `Range::parse(">=1.2.3 <2.0.0")` | 280.56 ns | 1016.48 ns | 3.62× |
 | `Range::parse(">=18 <20 \|\| >=22")` | 713.99 ns | 1426.52 ns | 2.00× |
 
+### Compared with vlt's Rust implementation
+
+The unreleased working tree and `semantic-versions` 1.0.0 were measured in
+the same executable on an Apple M4 running macOS 15.7.5 and Rust 1.98.1.
+Times are the median of three full runs of vlt's benchmark at commit
+`91fc266`. Each run uses 15 samples of 250 ms after warm-up. Speedup is
+`semantic-versions / nodejs-semver`. [Upstream benchmark and adapters](https://github.com/vltpkg/semantic-versions/blob/91fc2660b540fc89a8325efcda0d1788695bea49/libraries/rust/benches/compare.rs)
+
+| Workload | Local `nodejs-semver` | `semantic-versions` 1.0.0 | Speedup |
+| --- | ---: | ---: | ---: |
+| Parse a version | 18.3 ns | 21.8 ns | 1.19× |
+| Clone and sort, per version | 52.9 ns | 80.7 ns | 1.53× |
+| Parse a range | 99.0 ns | 244.6 ns | 2.47× |
+| Match a parsed version and range | 4.1 ns | 5.8 ns | 1.41× |
+| Select the highest matching version | 707.9 ns | 1,072.4 ns | 1.51× |
+
+The corpus has 5,398 published versions and 1,996 ranges accepted by both
+libraries. Parsing measures whether the operation succeeds and drops the result.
+Local version parsing validates the complete suffix and materializes typed
+identifiers on first access. The matching workload performs 15,604 checks on
+parsed values. Each of the 116 selection queries parses its range and scans
+the package's already parsed candidates.
+
+To reproduce, check out the upstream commit, change to `libraries/rust`, and
+point its dependency at this checkout.
+
+```sh
+cargo bench --config 'patch.crates-io.nodejs-semver.path="/absolute/path/to/nodejs-semver"' --bench compare
+```
+
 
 ## Migrating from node-semver or older nodejs-semver releases
 
@@ -115,7 +147,7 @@ slope point estimates per operation; speedup is `node-semver / nodejs-semver`
 - Since 5.0.0, read version components through `major()`, `minor()`, `patch()`,
   `pre_release()`, and `build()`. Replace struct literals or direct field mutation
   with `Version::new(major, minor, patch, pre_release, build)`. Use `into_parts()`
-  to move owned components into [VersionParts] without cloning.
+  to extract owned components into [VersionParts].
 - Since 6.0.0, parsing returns a lightweight `SemverError`. It implements
   `std::error::Error` and `Display`, with the message
   `Invalid semantic version or range`, but no longer retains input or exposes

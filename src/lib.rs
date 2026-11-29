@@ -6,6 +6,8 @@ use serde::{Deserialize, Serialize, de::Deserializer, ser::Serializer};
 
 use std::cmp::{self, Ordering};
 use std::fmt;
+use std::sync::Arc;
+use version_storage::{MetadataParts, VersionCore, VersionMeta};
 
 use thiserror::Error;
 
@@ -15,12 +17,13 @@ mod parse;
 mod range;
 mod scan;
 mod version_fast;
+mod version_storage;
 
 /// JavaScript's
 /// [MAX_SAFE_INTEGER](https://developer.mozilla.org/en-US/docs/Web/JavaScript/Reference/Global_Objects/Number/MAX_SAFE_INTEGER).
 /// This is used to determine the maximum value for integer components in a
 /// JS-compatible way.
-pub const MAX_SAFE_INTEGER: u64 = 900_719_925_474_099;
+pub const MAX_SAFE_INTEGER: u64 = 9_007_199_254_740_991;
 
 /// Maximum length of a semver string.
 pub const MAX_LENGTH: usize = 256;
@@ -149,10 +152,8 @@ A semantic version, conformant to the [semver spec](https://semver.org/spec/v2.0
 */
 #[derive(Clone, Debug)]
 pub struct Version {
-    major: u64,
-    minor: u64,
-    patch: u64,
-    meta: Option<Box<VersionMeta>>,
+    core: VersionCore,
+    meta: Option<Arc<VersionMeta>>,
 }
 
 /// Owned components of a [`Version`].
@@ -165,14 +166,9 @@ pub struct VersionParts {
     pub build: Vec<Identifier>,
 }
 
-#[derive(Clone, Debug)]
-struct VersionMeta {
-    build: Identifiers,
-    pre_release: Identifiers,
-}
-
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub(crate) enum Identifiers {
+    #[default]
     Empty,
     One(Identifier),
     Two([Identifier; 2]),
@@ -259,17 +255,17 @@ impl<'de> Deserialize<'de> for Version {
 impl Version {
     /// Returns the major version.
     pub fn major(&self) -> u64 {
-        self.major
+        self.core.components()[0]
     }
 
     /// Returns the minor version.
     pub fn minor(&self) -> u64 {
-        self.minor
+        self.core.components()[1]
     }
 
     /// Returns the patch version.
     pub fn patch(&self) -> u64 {
-        self.patch
+        self.core.components()[2]
     }
 
     pub fn new(
@@ -279,28 +275,18 @@ impl Version {
         pre_release: Vec<Identifier>,
         build: Vec<Identifier>,
     ) -> Self {
-        let meta = if pre_release.is_empty() && build.is_empty() {
-            return Self::new_empty(major, minor, patch);
-        } else {
-            Some(Box::new(VersionMeta {
-                build: Identifiers::from_vec(build),
-                pre_release: Identifiers::from_vec(pre_release),
-            }))
-        };
-
-        Self {
+        Self::new_with_identifiers(
             major,
             minor,
             patch,
-            meta,
-        }
+            Identifiers::from_vec(pre_release),
+            Identifiers::from_vec(build),
+        )
     }
 
     pub(crate) fn new_empty(major: u64, minor: u64, patch: u64) -> Self {
         Self {
-            major,
-            minor,
-            patch,
+            core: VersionCore::new(major, minor, patch),
             meta: None,
         }
     }
@@ -311,15 +297,13 @@ impl Version {
         patch: u64,
         pre_release: Identifier,
     ) -> Self {
-        Self {
+        Self::new_with_identifiers(
             major,
             minor,
             patch,
-            meta: Some(Box::new(VersionMeta {
-                build: Identifiers::Empty,
-                pre_release: Identifiers::One(pre_release),
-            })),
-        }
+            Identifiers::One(pre_release),
+            Identifiers::Empty,
+        )
     }
 
     pub(crate) fn new_with_identifiers(
@@ -334,26 +318,36 @@ impl Version {
         }
 
         Self {
-            major,
-            minor,
-            patch,
-            meta: Some(Box::new(VersionMeta { build, pre_release })),
+            core: VersionCore::new(major, minor, patch),
+            meta: Some(Arc::new(VersionMeta::Parts(MetadataParts {
+                build,
+                pre_release,
+            }))),
+        }
+    }
+
+    fn from_suffix(major: u64, minor: u64, patch: u64, suffix: &str, pre_len: usize) -> Self {
+        Self {
+            core: VersionCore::new(major, minor, patch),
+            meta: Some(Arc::new(VersionMeta::from_suffix(suffix, pre_len))),
         }
     }
 
     pub fn build(&self) -> &[Identifier] {
-        self.meta.as_ref().map_or(&[], |meta| meta.build.as_slice())
+        self.meta
+            .as_ref()
+            .map_or(&[], |meta| meta.parts().build.as_slice())
     }
 
     pub fn pre_release(&self) -> &[Identifier] {
         self.meta
             .as_ref()
-            .map_or(&[], |meta| meta.pre_release.as_slice())
+            .map_or(&[], |meta| meta.parts().pre_release.as_slice())
     }
 
     /// Consumes this version and returns owned components.
     ///
-    /// This moves build and prerelease identifiers out without cloning them.
+    /// Identifiers are moved out when uniquely owned. Clones can share metadata.
     ///
     /// ```rust
     /// use nodejs_semver::{Identifier, Version, VersionParts};
@@ -381,16 +375,12 @@ impl Version {
     /// );
     /// ```
     pub fn into_parts(self) -> VersionParts {
-        let Version {
-            major,
-            minor,
-            patch,
-            meta,
-        } = self;
+        let Version { core, meta } = self;
+        let [major, minor, patch] = core.components();
 
         let (pre_release, build) = match meta {
             Some(meta) => {
-                let VersionMeta { build, pre_release } = *meta;
+                let MetadataParts { build, pre_release } = Arc::unwrap_or_clone(meta).into_parts();
                 (pre_release.into_vec(), build.into_vec())
             }
             None => (Vec::new(), Vec::new()),
@@ -405,21 +395,19 @@ impl Version {
         }
     }
 
-    fn metadata_mut(&mut self) -> &mut VersionMeta {
-        self.meta.get_or_insert_with(|| {
-            Box::new(VersionMeta {
-                build: Identifiers::Empty,
-                pre_release: Identifiers::Empty,
-            })
-        })
+    fn metadata_mut(&mut self) -> &mut MetadataParts {
+        Arc::make_mut(
+            self.meta
+                .get_or_insert_with(|| Arc::new(VersionMeta::default())),
+        )
+        .parts_mut()
     }
 
     fn clear_pre_release(&mut self) {
-        if let Some(meta) = &mut self.meta {
-            meta.pre_release.clear();
-            if meta.build.is_empty() {
-                self.meta = None;
-            }
+        if self.build().is_empty() {
+            self.meta = None;
+        } else {
+            self.metadata_mut().pre_release.clear();
         }
     }
 
@@ -453,7 +441,7 @@ impl Version {
 
     /// True is this [Version] has a prerelease component.
     pub fn is_prerelease(&self) -> bool {
-        !self.pre_release().is_empty()
+        self.meta.as_deref().is_some_and(VersionMeta::is_prerelease)
     }
 
     /// Increment this [Version] according to the given release type, returning a new [Version].
@@ -499,18 +487,17 @@ impl Version {
             }
         }
 
+        let [major, minor, patch] = self.core.components();
+        let next = |n: u64| n.checked_add(1).ok_or(IncrementError::Overflow);
         match release {
             "premajor" => {
                 self.clear_pre_release();
-                self.patch = 0;
-                self.minor = 0;
-                self.major = self.major.checked_add(1).ok_or(IncrementError::Overflow)?;
+                self.core = VersionCore::new(next(major)?, 0, 0);
                 self.inc_mut("pre", identifier.as_deref(), Some(identifier_base))?;
             }
             "preminor" => {
                 self.clear_pre_release();
-                self.patch = 0;
-                self.minor = self.minor.checked_add(1).ok_or(IncrementError::Overflow)?;
+                self.core = VersionCore::new(major, next(minor)?, 0);
                 self.inc_mut("pre", identifier.as_deref(), Some(identifier_base))?;
             }
             "prepatch" => {
@@ -531,23 +518,26 @@ impl Version {
                 self.clear_pre_release();
             }
             "major" => {
-                if self.minor != 0 || self.patch != 0 || self.pre_release().is_empty() {
-                    self.major = self.major.checked_add(1).ok_or(IncrementError::Overflow)?;
-                }
-                self.minor = 0;
-                self.patch = 0;
+                let major = if minor != 0 || patch != 0 || !self.is_prerelease() {
+                    next(major)?
+                } else {
+                    major
+                };
+                self.core = VersionCore::new(major, 0, 0);
                 self.clear_pre_release();
             }
             "minor" => {
-                if self.patch != 0 || self.pre_release().is_empty() {
-                    self.minor = self.minor.checked_add(1).ok_or(IncrementError::Overflow)?;
-                }
-                self.patch = 0;
+                let minor = if patch != 0 || !self.is_prerelease() {
+                    next(minor)?
+                } else {
+                    minor
+                };
+                self.core = VersionCore::new(major, minor, 0);
                 self.clear_pre_release();
             }
             "patch" => {
-                if self.pre_release().is_empty() {
-                    self.patch = self.patch.checked_add(1).ok_or(IncrementError::Overflow)?;
+                if !self.is_prerelease() {
+                    self.core = VersionCore::new(major, minor, next(patch)?);
                 }
                 self.clear_pre_release();
             }
@@ -637,11 +627,7 @@ impl Version {
             return Err(SemverError);
         }
 
-        if let Some(version) = version_fast::parse(input) {
-            return Ok(version);
-        }
-
-        parse::version(input).ok_or(SemverError)
+        version_fast::parse(scan::trim(input)).ok_or(SemverError)
     }
 
     /// difference between two [Version]s by the release type,
@@ -671,17 +657,17 @@ impl Version {
             // 1.0.0-1 -> 1.0.0
             // 1.0.0-1 -> 1.1.1
             // 1.0.0-1 -> 2.0.0
-            if low_version.patch == 0 && low_version.minor == 0 {
+            if low_version.patch() == 0 && low_version.minor() == 0 {
                 return Some(VersionDiff::Major);
             }
 
             // Otherwise it can be determined by checking the high version
-            if high_version.patch != 0 {
+            if high_version.patch() != 0 {
                 // anything higher than a patch bump would result in the wrong version
                 return Some(VersionDiff::Patch);
             }
 
-            if high_version.minor != 0 {
+            if high_version.minor() != 0 {
                 // anything higher than a minor bump would result in the wrong version
                 return Some(VersionDiff::Minor);
             }
@@ -690,7 +676,7 @@ impl Version {
             return Some(VersionDiff::Major);
         }
 
-        if self.major != other.major {
+        if self.major() != other.major() {
             if high_has_pre {
                 return Some(VersionDiff::PreMajor);
             }
@@ -698,7 +684,7 @@ impl Version {
             return Some(VersionDiff::Major);
         }
 
-        if self.minor != other.minor {
+        if self.minor() != other.minor() {
             if high_has_pre {
                 return Some(VersionDiff::PreMinor);
             }
@@ -706,7 +692,7 @@ impl Version {
             return Some(VersionDiff::Minor);
         }
 
-        if self.patch != other.patch {
+        if self.patch() != other.patch() {
             if high_has_pre {
                 return Some(VersionDiff::PrePatch);
             }
@@ -721,10 +707,7 @@ impl Version {
 
 impl PartialEq for Version {
     fn eq(&self, other: &Self) -> bool {
-        self.major == other.major
-            && self.minor == other.minor
-            && self.patch == other.patch
-            && self.pre_release() == other.pre_release()
+        self.core == other.core && self.pre_release() == other.pre_release()
     }
 }
 
@@ -732,35 +715,19 @@ impl Eq for Version {}
 
 impl std::hash::Hash for Version {
     fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        self.major.hash(state);
-        self.minor.hash(state);
-        self.patch.hash(state);
+        self.major().hash(state);
+        self.minor().hash(state);
+        self.patch().hash(state);
         self.pre_release().hash(state);
     }
 }
 
 impl fmt::Display for Version {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}.{}.{}", self.major, self.minor, self.patch)?;
-
-        for (i, ident) in self.pre_release().iter().enumerate() {
-            if i == 0 {
-                write!(f, "-")?;
-            } else {
-                write!(f, ".")?;
-            }
-            write!(f, "{}", ident)?;
+        self.core.fmt(f)?;
+        if let Some(meta) = &self.meta {
+            fmt::Display::fmt(meta, f)?;
         }
-
-        for (i, ident) in self.build().iter().enumerate() {
-            if i == 0 {
-                write!(f, "+")?;
-            } else {
-                write!(f, ".")?;
-            }
-            write!(f, "{}", ident)?;
-        }
-
         Ok(())
     }
 }
@@ -831,40 +798,23 @@ impl std::str::FromStr for Version {
 }
 
 impl cmp::PartialOrd for Version {
+    #[inline]
     fn partial_cmp(&self, other: &Version) -> Option<Ordering> {
         Some(self.cmp(other))
     }
 }
 
 impl cmp::Ord for Version {
+    #[inline]
     fn cmp(&self, other: &Version) -> cmp::Ordering {
-        match self.major.cmp(&other.major) {
-            Ordering::Equal => {}
-            //if difference in major version, just return result
-            order_result => return order_result,
-        }
-
-        match self.minor.cmp(&other.minor) {
-            Ordering::Equal => {}
-            //if difference in minor version, just return result
-            order_result => return order_result,
-        }
-
-        match self.patch.cmp(&other.patch) {
-            Ordering::Equal => {}
-            //if difference in patch version, just return result
-            order_result => return order_result,
-        }
-
-        match (self.pre_release().len(), other.pre_release().len()) {
-            //if no pre_release string, they're equal
-            (0, 0) => Ordering::Equal,
-            //if other has a pre-release string, but this doesn't, this one is greater
-            (0, _) => Ordering::Greater,
-            //if this one has a pre-release string, but other doesn't this one is less than
-            (_, 0) => Ordering::Less,
-            // if both have pre_release strings, compare the strings and return the result
-            (_, _) => self.pre_release().cmp(other.pre_release()),
+        match self.core.cmp(&other.core) {
+            Ordering::Equal => match (self.is_prerelease(), other.is_prerelease()) {
+                (false, false) => Ordering::Equal,
+                (false, true) => Ordering::Greater,
+                (true, false) => Ordering::Less,
+                (true, true) => self.pre_release().cmp(other.pre_release()),
+            },
+            order => order,
         }
     }
 }
@@ -1395,7 +1345,12 @@ mod tests {
     ];
 
     fn version_without_build(version: &Version) -> String {
-        let mut output = format!("{}.{}.{}", version.major, version.minor, version.patch);
+        let mut output = format!(
+            "{}.{}.{}",
+            version.major(),
+            version.minor(),
+            version.patch()
+        );
         if !version.pre_release().is_empty() {
             output.push('-');
             output.push_str(&join_prerelease_components(version.pre_release()));

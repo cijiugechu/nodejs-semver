@@ -1,6 +1,6 @@
-//! Shared scanning for the loose fallback parsers. Common inputs use the fast parsers.
+//! Cursor for the loose range parser.
 
-use crate::{Identifier, MAX_SAFE_INTEGER, Version, scan};
+use crate::{Identifier, MAX_SAFE_INTEGER, scan};
 
 #[derive(Clone, Copy)]
 pub(crate) struct Cursor<'a> {
@@ -101,24 +101,4 @@ impl<'a> Cursor<'a> {
                 .unwrap_or_else(|_| Identifier::AlphaNumeric(raw.to_owned())),
         )
     }
-}
-
-pub(crate) fn version(input: &str) -> Option<Version> {
-    let mut cursor = Cursor::new(input);
-    if !cursor.eat("v") {
-        cursor.eat("V");
-    }
-    cursor.spaces();
-    let major = cursor.number()?;
-    if !cursor.eat(".") {
-        return None;
-    }
-    let minor = cursor.number()?;
-    if !cursor.eat(".") {
-        return None;
-    }
-    let patch = cursor.number()?;
-    let (pre, build) = cursor.extras();
-    // Loose version parsing deliberately permits unconsumed suffixes.
-    Some(Version::new(major, minor, patch, pre, build))
 }

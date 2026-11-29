@@ -66,7 +66,7 @@ pub(super) fn parse(input: &str) -> Option<Range> {
         }
         cursor.spaces();
     }
-    (!sets.is_empty()).then(|| Range(sets))
+    Range::from_parsed_sets(sets)
 }
 
 fn boundary(input: &str) -> bool {
@@ -227,7 +227,11 @@ fn hyphen_or_plain(cursor: Cursor<'_>) -> Option<(Option<BoundSet>, Cursor<'_>)>
     match hyphen_upper(&mut rest).filter(|_| boundary(rest.remaining)) {
         Some(upper) => Some((
             BoundSet::new(
-                Bound::Lower(Predicate::Including(lower.into())),
+                if lower.major.is_none() {
+                    Bound::lower()
+                } else {
+                    Bound::Lower(Predicate::Including(lower.into()))
+                },
                 Bound::Upper(upper),
             ),
             rest,
@@ -238,7 +242,7 @@ fn hyphen_or_plain(cursor: Cursor<'_>) -> Option<(Option<BoundSet>, Cursor<'_>)>
 
 fn plain(partial: Partial) -> Option<BoundSet> {
     match partial {
-        Partial { major: None, .. } => BoundSet::at_least(Predicate::Including((0, 0, 0).into())),
+        Partial { major: None, .. } => Some(BoundSet::any()),
         Partial {
             major: Some(major),
             minor: None,
@@ -408,7 +412,7 @@ fn tilde(cursor: &mut Cursor<'_>) -> Option<Option<BoundSet>> {
             Bound::Lower(Predicate::Including((major, 0, 0).into())),
             Bound::Upper(Predicate::Excluding((major + 1, 0, 0, 0).into())),
         ),
-        _ => None,
+        (_, Partial { major: None, .. }) => Some(BoundSet::any()),
     })
 }
 
@@ -472,6 +476,7 @@ fn caret(cursor: &mut Cursor<'_>) -> Option<Option<BoundSet>> {
                 (n, _, _) => Version::from((n + 1, 0, 0, 0)),
             })),
         ),
+        Partial { major: None, .. } => Some(BoundSet::any()),
         _ => None,
     })
 }
@@ -481,12 +486,7 @@ fn hyphen_upper(cursor: &mut Cursor<'_>) -> Option<Predicate> {
         return None;
     }
     Some(match partial_version(cursor)? {
-        Partial {
-            major: None,
-            minor: None,
-            patch: None,
-            ..
-        } => Predicate::Excluding((0, 0, 0, 0).into()),
+        Partial { major: None, .. } => Predicate::Unbounded,
         Partial {
             major: Some(major),
             minor: None,

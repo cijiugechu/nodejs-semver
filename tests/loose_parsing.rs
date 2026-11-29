@@ -9,8 +9,7 @@ struct Case {
 }
 
 #[test]
-fn preserves_loose_parsing_results() {
-    // Captured from the public API before replacing the winnow fallback.
+fn matches_parser_fixtures() {
     let cases: Vec<Case> =
         serde_json::from_str(include_str!("fixtures/loose-parsing.json")).unwrap();
     for case in cases {
@@ -31,7 +30,7 @@ fn preserves_loose_parsing_results() {
 
 #[test]
 fn preserves_identifier_types_and_build_metadata() {
-    let parts = Version::parse("1.2.3-01.18446744073709551616+0002.Ł.")
+    let parts = Version::parse("1.2.3-01.18446744073709551616+0002.build")
         .unwrap()
         .into_parts();
     assert_eq!((parts.major, parts.minor, parts.patch), (1, 2, 3));
@@ -44,7 +43,10 @@ fn preserves_identifier_types_and_build_metadata() {
     );
     assert_eq!(
         parts.build,
-        [Identifier::Numeric(2), Identifier::AlphaNumeric("Ł".into())],
+        [
+            Identifier::Numeric(2),
+            Identifier::AlphaNumeric("build".into())
+        ],
     );
 }
 
@@ -66,12 +68,32 @@ fn preserves_range_bounds_and_prerelease_matching() {
 
 #[test]
 fn preserves_numeric_and_length_limits() {
+    assert_eq!(MAX_SAFE_INTEGER, 9_007_199_254_740_991);
     for component in 0..3 {
+        let mut at_limit = ["1".to_owned(), "2".to_owned(), "3".to_owned()];
+        at_limit[component] = MAX_SAFE_INTEGER.to_string();
+        let version = at_limit.join(".");
+        assert!(
+            Range::parse(&version)
+                .unwrap()
+                .satisfies(&Version::parse(&version).unwrap())
+        );
         for value in [MAX_SAFE_INTEGER + 1, u64::MAX] {
             let mut parts = ["1".to_owned(), "2".to_owned(), "3".to_owned()];
             parts[component] = value.to_string();
-            assert!(Version::parse(parts.join(".")).is_err());
+            let version = parts.join(".");
+            assert!(Version::parse(&version).is_err());
+            assert!(Range::parse(&version).is_err());
         }
+    }
+    for range in [
+        "^9007199254740991.0.0",
+        "~1.9007199254740991.0",
+        "^0.0.9007199254740991",
+        "9007199254740991.x",
+        "1 - 9007199254740991",
+    ] {
+        assert!(Range::parse(range).is_err(), "{range}");
     }
     let version = format!("1.2.3-{}", "a".repeat(MAX_LENGTH - 6));
     assert!(Version::parse(&version).is_ok());
@@ -129,6 +151,7 @@ fn javascript_whitespace_is_handled_consistently() {
     for ws in [
         "\t", "\n", "\r", "\u{0B}", "\u{0C}", "\u{A0}", "\u{2003}", "\u{3000}", "\u{FEFF}",
     ] {
+        assert!(Version::parse(format!("1.2.3{ws}x")).is_err());
         let range = |input: String| Range::parse(&input).map(|r| r.to_string());
         assert_eq!(
             range(format!(">=1.2.3{ws}<2.0.0")).unwrap(),
@@ -142,7 +165,7 @@ fn javascript_whitespace_is_handled_consistently() {
         for version in [
             format!("{ws}1.2.3"),
             format!("v{ws}1.2.3"),
-            format!("1.2.3{ws}x"),
+            format!("{ws}v1.2.3{ws}"),
         ] {
             assert_eq!(Version::parse(&version).unwrap().to_string(), "1.2.3");
         }
@@ -154,4 +177,49 @@ fn near_or_separator_does_not_recurse() {
     for input in ["^|}", "~|}", ">|}", "1|}", "*|}"] {
         assert!(Range::parse(input).is_err());
     }
+}
+
+#[test]
+fn wildcard_ranges_match_and_select_like_npm() {
+    let versions: Vec<Version> = ["0.0.0", "1.2.3", "2.0.0", "3.0.0-beta"]
+        .into_iter()
+        .map(|s| s.parse().unwrap())
+        .collect();
+    for input in [
+        "^x",
+        "~X",
+        "~>*",
+        "* - X",
+        "~* || 1.2.3",
+        "3.0.0-beta || ^x",
+    ] {
+        let range = Range::parse(input).unwrap();
+        assert_eq!(range, Range::any(), "{input}");
+        assert_eq!(
+            range.max_satisfying(&versions),
+            Some(&versions[2]),
+            "{input}"
+        );
+    }
+    for input in ["1.x - x", "1.0.0 - *", "^x >=1.0.0", "~* >=1.0.0"] {
+        let range = Range::parse(input).unwrap();
+        assert!(!range.satisfies(&versions[0]), "{input}");
+        assert!(range.satisfies(&versions[1]), "{input}");
+        assert_eq!(
+            range.max_satisfying(&versions),
+            Some(&versions[2]),
+            "{input}"
+        );
+    }
+    // The wildcard leaves an explicit prerelease comparator in a conjunction intact.
+    assert!(
+        Range::parse("^x >=3.0.0-alpha")
+            .unwrap()
+            .satisfies(&versions[3])
+    );
+    assert!(
+        Range::parse("* - 0.0.0-beta")
+            .unwrap()
+            .satisfies(&Version::parse("0.0.0-alpha").unwrap())
+    );
 }

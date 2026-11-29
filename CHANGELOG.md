@@ -1,5 +1,13 @@
 # `nodejs-semver` Release Changelog
 
+## Unreleased
+
+### Breaking changes
+
+- `Version::parse`, `FromStr`, and Serde deserialization now require a complete version after trimming surrounding JavaScript whitespace. Inputs such as `1.2.3 junk`, `1.2.3-rc!`, and non-ASCII version identifiers return an error. Applications that stored annotated version strings should separate the version and annotation before parsing.
+- Wildcard majors in caret and tilde ranges match any stable release. A wildcard hyphen endpoint leaves that side unbounded. For example, `1.0.0 - x` matches `1.9.7`, and `~* || 1.2.3` can now select `2.0.0`. Bare `*`, `x`, and `X` now display and serialize as `*`.
+- The public `MAX_SAFE_INTEGER` now matches JavaScript's `9_007_199_254_740_991`. Version and range parsing accept larger numeric components, and the displayed upper bound for a range such as `<=1.2` reflects the corrected limit.
+
 <a name="7.0.0"></a>
 ## 7.0.0 (2026-09-25)
 

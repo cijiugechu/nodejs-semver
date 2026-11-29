@@ -1,61 +1,51 @@
-use crate::scan::{identifiers, may_start_whitespace, number, skip_whitespace, whitespace_len};
-use crate::{Identifiers, Version};
+use crate::Version;
+use crate::scan::{identifier_list_end, may_start_whitespace, skip_whitespace, version_core};
 
+#[inline]
 pub(crate) fn parse(input: &str) -> Option<Version> {
     let bytes = input.as_bytes();
+    if let [
+        a @ b'0'..=b'9',
+        b'.',
+        b @ b'0'..=b'9',
+        b'.',
+        c @ b'0'..=b'9',
+    ] = bytes
+    {
+        return Some(Version::new_empty(
+            u64::from(a - b'0'),
+            u64::from(b - b'0'),
+            u64::from(c - b'0'),
+        ));
+    }
     let mut i = usize::from(matches!(bytes.first(), Some(b'v' | b'V')));
     if bytes.get(i).copied().is_some_and(may_start_whitespace) {
         i = skip_whitespace(input, i);
     }
 
-    let (major, next) = number(bytes, i)?;
-    i = next;
-    if bytes.get(i) != Some(&b'.') {
-        return None;
-    }
-    i += 1;
-
-    let (minor, next) = number(bytes, i)?;
-    i = next;
-    if bytes.get(i) != Some(&b'.') {
-        return None;
-    }
-    i += 1;
-
-    let (patch, next) = number(bytes, i)?;
-    i = next;
-
-    let (pre_release, i) = match bytes.get(i).copied() {
+    let ([major, minor, patch], i) = version_core(bytes, i)?;
+    let start = match bytes.get(i).copied() {
         None => return Some(Version::new_empty(major, minor, patch)),
-        Some(b'+') => {
-            let (build, _) = identifiers(input, i + 1)?;
-            return Some(Version::new_with_identifiers(
-                major,
-                minor,
-                patch,
-                Identifiers::Empty,
-                build,
-            ));
-        }
-        Some(b'-') => identifiers(input, i + 1)?,
-        Some(ch) if ch.is_ascii_alphanumeric() => identifiers(input, i)?,
-        Some(ch) if may_start_whitespace(ch) && whitespace_len(input, i) > 0 => {
-            return Some(Version::new_empty(major, minor, patch));
-        }
-        _ => return None,
+        Some(b'-') => i + 1,
+        Some(_) => i,
     };
-
-    let build = if bytes.get(i) == Some(&b'+') {
-        identifiers(input, i + 1)?.0
+    let end = if bytes.get(i) == Some(&b'+') {
+        i
     } else {
-        Identifiers::Empty
+        identifier_list_end(bytes, start)?
     };
-
-    Some(Version::new_with_identifiers(
+    if bytes.get(end) == Some(&b'+') {
+        if identifier_list_end(bytes, end + 1)? != bytes.len() {
+            return None;
+        }
+    } else if end != bytes.len() {
+        return None;
+    }
+    Some(Version::from_suffix(
         major,
         minor,
         patch,
-        pre_release,
-        build,
+        &input[start..],
+        end - start,
     ))
 }

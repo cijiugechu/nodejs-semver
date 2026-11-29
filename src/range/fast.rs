@@ -18,7 +18,7 @@ pub(super) fn parse(input: &str) -> Option<Range> {
         return parse_comparator_set(input).or_else(|| parse_or_if_present(input));
     }
 
-    if let Some(range) = parse_exact_version(bytes)
+    if let Some(range) = parse_exact_version(input)
         .and_then(|version| BoundSet::exact(version).map(Range::from_bound_set))
     {
         return Some(range);
@@ -59,7 +59,7 @@ fn parse_or(input: &str) -> Option<Range> {
         parse(part)?.append_bound_sets_to(&mut sets);
     }
 
-    Range::from_bound_sets(sets)
+    Range::from_parsed_sets(sets.into())
 }
 
 fn parse_hyphen(input: &str) -> Option<Range> {
@@ -77,7 +77,11 @@ fn parse_hyphen(input: &str) -> Option<Range> {
     }
 
     BoundSet::new(
-        Bound::Lower(Predicate::Including(partial_to_version(lower))),
+        if lower.major.is_none() {
+            Bound::lower()
+        } else {
+            Bound::Lower(Predicate::Including(partial_to_version(lower)))
+        },
         Bound::Upper(hyphen_upper(upper)),
     )
     .map(Range::from_bound_set)
@@ -85,12 +89,7 @@ fn parse_hyphen(input: &str) -> Option<Range> {
 
 fn hyphen_upper(partial: Partial) -> Predicate {
     match partial {
-        Partial {
-            major: None,
-            minor: None,
-            patch: None,
-            ..
-        } => Predicate::Excluding(Version::from((0, 0, 0, 0))),
+        Partial { major: None, .. } => Predicate::Unbounded,
         Partial {
             major: Some(major),
             minor: None,
@@ -128,7 +127,7 @@ fn parse_comparator_set(input: &str) -> Option<Range> {
         if bytes[i..].starts_with(b"||") {
             let mut sets = vec![set];
             parse_or(&input[i + 2..])?.append_bound_sets_to(&mut sets);
-            return Range::from_bound_sets(sets);
+            return Range::from_parsed_sets(sets.into());
         }
         if i == next || i == bytes.len() {
             return None;
@@ -312,9 +311,7 @@ fn parse_partial_wildcard(input: &str) -> Option<Range> {
 
 fn partial_wildcard_range(partial: Partial) -> Option<BoundSet> {
     match partial {
-        Partial { major: None, .. } => {
-            BoundSet::at_least(Predicate::Including(Version::from((0, 0, 0))))
-        }
+        Partial { major: None, .. } => Some(BoundSet::any()),
         Partial {
             major: Some(major),
             minor: None,
@@ -372,7 +369,7 @@ fn tilde_range(partial: Partial) -> Option<BoundSet> {
                 0,
             )))),
         ),
-        _ => None,
+        Partial { major: None, .. } => Some(BoundSet::any()),
     }
 }
 
@@ -431,25 +428,27 @@ fn caret_range(partial: Partial) -> Option<BoundSet> {
                 (n, _, _) => Version::from((n + 1, 0, 0, 0)),
             })),
         ),
+        Partial { major: None, .. } => Some(BoundSet::any()),
         _ => None,
     }
 }
 
-fn parse_exact_version(bytes: &[u8]) -> Option<Version> {
-    let (major, mut i) = number(bytes, 0)?;
-    if bytes.get(i) != Some(&b'.') {
+fn parse_exact_version(input: &str) -> Option<Version> {
+    let bytes = input.as_bytes();
+    let ([major, minor, patch], i) = scan::version_core(bytes, 0)?;
+    if bytes.get(i) == Some(&b'-') {
+        let (pre, end) = identifiers(input, i + 1)?;
+        if end == bytes.len() {
+            return Some(Version::new_with_identifiers(
+                major,
+                minor,
+                patch,
+                pre,
+                Identifiers::Empty,
+            ));
+        }
         return None;
     }
-    i += 1;
-
-    let (minor, next) = number(bytes, i)?;
-    i = next;
-    if bytes.get(i) != Some(&b'.') {
-        return None;
-    }
-    i += 1;
-
-    let (patch, i) = number(bytes, i)?;
     if i != bytes.len() {
         return None;
     }

@@ -51,60 +51,86 @@ pub(crate) fn skip_whitespace(input: &str, mut i: usize) -> usize {
 }
 
 pub(crate) fn trim(input: &str) -> &str {
-    input.trim_matches(is_whitespace)
+    let bytes = input.as_bytes();
+    if let (Some(&first), Some(&last)) = (bytes.first(), bytes.last()) {
+        if may_start_whitespace(first) || may_start_whitespace(last) {
+            return input.trim_matches(is_whitespace);
+        }
+    }
+    input
 }
 
 #[inline]
 pub(crate) fn number(bytes: &[u8], start: usize) -> Option<(u64, usize)> {
-    let mut i = start;
-    let mut value = 0u64;
-
+    let first = bytes.get(start)?.wrapping_sub(b'0');
+    if first > 9 {
+        return None;
+    }
+    let mut value = u64::from(first);
+    let mut i = start + 1;
     while let Some(ch @ b'0'..=b'9') = bytes.get(i).copied() {
-        value = value.checked_mul(10)?.checked_add(u64::from(ch - b'0'))?;
+        // The previous value was at most MAX_SAFE_INTEGER, so this fits in u64.
+        value = value * 10 + u64::from(ch - b'0');
         if value > MAX_SAFE_INTEGER {
             return None;
         }
         i += 1;
     }
+    Some((value, i))
+}
 
-    (i > start).then_some((value, i))
+#[inline]
+pub(crate) fn version_core(bytes: &[u8], start: usize) -> Option<([u64; 3], usize)> {
+    let (major, end) = number(bytes, start)?;
+    if bytes.get(end) != Some(&b'.') {
+        return None;
+    }
+    let (minor, end) = number(bytes, end + 1)?;
+    if bytes.get(end) != Some(&b'.') {
+        return None;
+    }
+    let (patch, end) = number(bytes, end + 1)?;
+    Some(([major, minor, patch], end))
+}
+
+#[inline]
+pub(crate) fn identifier_list_end(bytes: &[u8], mut start: usize) -> Option<usize> {
+    loop {
+        let mut end = start;
+        while matches!(
+            bytes.get(end),
+            Some(b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-')
+        ) {
+            end += 1;
+        }
+        if end == start {
+            return None;
+        }
+        if bytes.get(end) != Some(&b'.') {
+            return Some(end);
+        }
+        start = end + 1;
+    }
 }
 
 #[inline]
 pub(crate) fn identifiers(input: &str, start: usize) -> Option<(Identifiers, usize)> {
-    let bytes = input.as_bytes();
-    let mut i = start;
-    let mut identifiers = Identifiers::Empty;
+    let end = identifier_list_end(input.as_bytes(), start)?;
+    Some((decode_identifiers(&input[start..end]), end))
+}
 
-    loop {
-        let ident_start = i;
-        while matches!(
-            bytes.get(i),
-            Some(b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-')
-        ) {
-            i += 1;
-        }
-
-        if i == ident_start {
-            return None;
-        }
-
-        let ident = &input[ident_start..i];
-        if ident.bytes().all(|ch| ch.is_ascii_digit()) {
-            identifiers.push(match ident.parse::<u64>() {
-                Ok(value) => Identifier::Numeric(value),
-                Err(_) => Identifier::AlphaNumeric(ident.to_string()),
+// Called only on complete, validated dot-separated identifiers or an empty list.
+pub(crate) fn decode_identifiers(input: &str) -> Identifiers {
+    let mut ids = Identifiers::Empty;
+    if !input.is_empty() {
+        for segment in input.split('.') {
+            ids.push(match segment.parse::<u64>() {
+                Ok(n) => Identifier::Numeric(n),
+                Err(_) => Identifier::AlphaNumeric(segment.to_owned()),
             });
-        } else {
-            identifiers.push(Identifier::AlphaNumeric(ident.to_string()));
         }
-
-        if bytes.get(i) != Some(&b'.') {
-            return Some((identifiers, i));
-        }
-
-        i += 1;
     }
+    ids
 }
 
 #[cfg(test)]
