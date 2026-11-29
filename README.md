@@ -30,7 +30,7 @@ Add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-nodejs-semver = "7"
+nodejs-semver = "8"
 ```
 
 The Cargo package name is `nodejs-semver`; the Rust import is `nodejs_semver`.
@@ -112,13 +112,13 @@ slope point estimates per operation; speedup is `node-semver / nodejs-semver`
 
 ### Compared with vlt's Rust implementation
 
-The unreleased working tree and `semantic-versions` 1.0.0 were measured in
+`nodejs-semver` 8.0.0 and `semantic-versions` 1.0.0 were measured in
 the same executable on an Apple M4 running macOS 15.7.5 and Rust 1.98.1.
 Times are the median of three full runs of vlt's benchmark at commit
 `91fc266`. Each run uses 15 samples of 250 ms after warm-up. Speedup is
 `semantic-versions / nodejs-semver`. [Upstream benchmark and adapters](https://github.com/vltpkg/semantic-versions/blob/91fc2660b540fc89a8325efcda0d1788695bea49/libraries/rust/benches/compare.rs)
 
-| Workload | Local `nodejs-semver` | `semantic-versions` 1.0.0 | Speedup |
+| Workload | `nodejs-semver` 8.0.0 | `semantic-versions` 1.0.0 | Speedup |
 | --- | ---: | ---: | ---: |
 | Parse a version | 18.3 ns | 21.8 ns | 1.19× |
 | Clone and sort, per version | 52.9 ns | 80.7 ns | 1.53× |
@@ -128,16 +128,23 @@ Times are the median of three full runs of vlt's benchmark at commit
 
 The corpus has 5,398 published versions and 1,996 ranges accepted by both
 libraries. Parsing measures whether the operation succeeds and drops the result.
-Local version parsing validates the complete suffix and materializes typed
+`nodejs-semver` validates the complete suffix and materializes typed
 identifiers on first access. The matching workload performs 15,604 checks on
 parsed values. Each of the 116 selection queries parses its range and scans
 the package's already parsed candidates.
 
-To reproduce, check out the upstream commit, change to `libraries/rust`, and
-point its dependency at this checkout.
+To reproduce, check out vlt's commit `91fc266`. In `libraries/rust/Cargo.toml`,
+replace the `nodejs-semver` entry under `[dev-dependencies]` with the path to a
+checkout of this crate at tag `v8.0.0`.
+
+```toml
+nodejs-semver = { version = "=8.0.0", path = "/absolute/path/to/nodejs-semver" }
+```
+
+Then run the benchmark from `libraries/rust`.
 
 ```sh
-cargo bench --config 'patch.crates-io.nodejs-semver.path="/absolute/path/to/nodejs-semver"' --bench compare
+cargo bench --bench compare
 ```
 
 
@@ -155,6 +162,9 @@ cargo bench --config 'patch.crates-io.nodejs-semver.path="/absolute/path/to/node
   input in your application if you need it for error reporting.
 - For 7.0.0, recheck unusual whitespace and mixed loose/strict range inputs:
   accepted inputs and displayed range forms can differ from earlier releases.
+- For 8.0.0, strip trailing annotations before parsing versions. Recheck version
+  selection and serialized ranges if you use wildcard comparators, and update
+  any stored expectations that use the old `MAX_SAFE_INTEGER` limit.
 - Enable `serde` explicitly if you serialize versions or ranges, and use
   Rust 1.85.0 or newer.
 
@@ -168,7 +178,7 @@ deserialization of [Version] and [Range] as strings:
 
 ```toml
 [dependencies]
-nodejs-semver = { version = "7", features = ["serde"] }
+nodejs-semver = { version = "8", features = ["serde"] }
 ```
 
 [Version]: https://docs.rs/nodejs-semver/latest/nodejs_semver/struct.Version.html
