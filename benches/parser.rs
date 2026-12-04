@@ -24,6 +24,7 @@ const RANGE_CASES: &[(&str, &str)] = &[
     ("exact_prerelease", "19.0.0-rc.1"),
     ("comparator", ">=1.2.3-rc.4"),
     ("and", ">=1.2.3 <2.0.0"),
+    ("and_disjoint", "<1.2.3 >2.0.0"),
     ("or", ">=18 <20 || >=22"),
     ("or_empty_middle", "1.2.3 || || 2.3.4"),
     ("wildcard", "1.x.x"),

@@ -3,6 +3,7 @@
 ## Unreleased
 
 - An empty branch in an npm `||` range now matches `*`, including when the branch contains only whitespace. For example, `1.2.3 ||` can now select `9.0.0`. Default matching still excludes prereleases. [#9](https://github.com/cijiugechu/nodejs-semver/issues/9)
+- Contradictory comparators in the same branch now match no versions. For example, `<1.2.3 >2.0.0` parses as `<0.0.0-0`, and `<1.2.3 >2.0.0 || 3.0.0` matches only `3.0.0`. [#10](https://github.com/cijiugechu/nodejs-semver/issues/10)
 
 <a name="8.0.0"></a>
 ## 8.0.0 (2026-11-30)

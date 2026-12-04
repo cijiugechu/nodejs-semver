@@ -180,6 +180,45 @@ fn near_or_separator_does_not_recurse() {
 }
 
 #[test]
+fn contradictory_comparators_match_no_versions() {
+    let versions =
+        ["0.0.0-0", "1.0.0", "1.2.3", "2.5.0", "3.0.0"].map(|s| Version::parse(s).unwrap());
+    let none = Range::parse("<0.0.0-0").unwrap();
+    for input in [
+        "<1.2.3 >2.0.0",
+        ">=1.2.3 <1.2.3",
+        "1.2.3 2.5.0",
+        ">2.0.0 <1.2.3 >=1.0.0",
+        "<1.2.3 >2.0.0 || >=1.2.3 <1.2.3",
+        "foo || <1.2.3 >2.0.0 || bar",
+    ] {
+        let r = Range::parse(input).unwrap();
+        assert_eq!(r, none, "{input}");
+        assert_eq!(r.min_version(), None, "{input}");
+        assert_eq!(r.max_satisfying(&versions), None, "{input}");
+        assert!(
+            versions
+                .iter()
+                .all(|v| !r.satisfies_with_prerelease(v, true)),
+            "{input}"
+        );
+        assert_eq!(Range::parse(r.to_string()).unwrap(), r, "{input}");
+    }
+    for input in [
+        "<1.2.3 >2.0.0 || 3.0.0",
+        "3.0.0 || <1.2.3 >2.0.0",
+        "1.2.3 2.5.0 foo\u{2003}1.0.0||3.0.0",
+    ] {
+        assert_eq!(
+            Range::parse(input).unwrap(),
+            Range::parse("3.0.0").unwrap(),
+            "{input}"
+        );
+    }
+    assert_eq!(Range::parse("<1.2.3 >2.0.0 ||").unwrap(), Range::any());
+}
+
+#[test]
 fn empty_or_branches_match_any_stable_version() {
     let versions = ["1.2.3", "9.0.0", "10.0.0-beta"].map(|v| Version::parse(v).unwrap());
     for input in [

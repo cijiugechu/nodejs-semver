@@ -43,19 +43,23 @@ use crate::{Identifier, MAX_SAFE_INTEGER, Version, parse::Cursor, scan};
 pub(super) fn parse(input: &str) -> Option<Range> {
     let mut cursor = Cursor::new(input);
     let mut sets = SmallVec::new();
+    let mut saw_contradiction = false;
     loop {
         let arm_start_len = cursor.remaining.len();
         let mut current: Option<BoundSet> = None;
         loop {
             if let Some(bound) = simple(&mut cursor) {
-                current = Some(match current {
-                    Some(last) => last.intersect(&bound).unwrap_or_else(|| {
-                        // Preserve loose parsing's treatment of disjoint bounds.
-                        sets.push(last);
-                        bound
-                    }),
-                    None => bound,
-                });
+                current = match current {
+                    Some(last) => last.intersect(&bound),
+                    None => Some(bound),
+                };
+                if current.is_none() {
+                    // Further comparators cannot make this AND branch satisfiable.
+                    saw_contradiction = true;
+                    let rest = cursor.remaining;
+                    cursor.remaining = &rest[rest.find("||").unwrap_or(rest.len())..];
+                    break;
+                }
             }
             if !cursor.spaces() {
                 break;
@@ -71,6 +75,11 @@ pub(super) fn parse(input: &str) -> Option<Range> {
             break;
         }
         cursor.spaces();
+    }
+    if saw_contradiction && sets.is_empty() {
+        // <0.0.0-0 is below the lowest possible SemVer version.
+        return BoundSet::at_most(Predicate::Excluding((0, 0, 0, 0).into()))
+            .map(Range::from_bound_set);
     }
     Range::from_parsed_sets(sets)
 }
