@@ -1,5 +1,9 @@
 # `nodejs-semver` Release Changelog
 
+## Unreleased
+
+- An empty branch in an npm `||` range now matches `*`, including when the branch contains only whitespace. For example, `1.2.3 ||` can now select `9.0.0`. Default matching still excludes prereleases. [#9](https://github.com/cijiugechu/nodejs-semver/issues/9)
+
 <a name="8.0.0"></a>
 ## 8.0.0 (2026-11-30)
 

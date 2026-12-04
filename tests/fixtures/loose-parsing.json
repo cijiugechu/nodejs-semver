@@ -136,17 +136,17 @@
   },
   {
     "input": "1.2.3 ||",
-    "range": "1.2.3",
+    "range": "*",
     "version": null
   },
   {
     "input": "|| 1.2.3",
-    "range": "1.2.3",
+    "range": "*",
     "version": null
   },
   {
     "input": "1.2.3 || || 2.3.4",
-    "range": "1.2.3||2.3.4",
+    "range": "*",
     "version": null
   },
   {

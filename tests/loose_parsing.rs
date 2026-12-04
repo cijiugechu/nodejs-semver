@@ -180,6 +180,39 @@ fn near_or_separator_does_not_recurse() {
 }
 
 #[test]
+fn empty_or_branches_match_any_stable_version() {
+    let versions = ["1.2.3", "9.0.0", "10.0.0-beta"].map(|v| Version::parse(v).unwrap());
+    for input in [
+        "|| 1.2.3",
+        "1.2.3 ||",
+        "1.2.3 || || 2.3.4",
+        ">=1 <2||",
+        "1.2.3||\u{FEFF}||2.3.4",
+        "10.0.0-beta ||",
+        "foo 1.2.3 ||",
+        "foo || || 1.2.3",
+    ] {
+        let range = Range::parse(input).unwrap();
+        assert_eq!(range, Range::any(), "{input}");
+        assert!(!range.satisfies(&versions[2]), "{input}");
+        assert_eq!(
+            range.max_satisfying(&versions),
+            Some(&versions[1]),
+            "{input}"
+        );
+    }
+
+    for input in ["foo || 1.2.3", "1.2.3 || foo", "1.2.3 |||"] {
+        assert_eq!(
+            Range::parse(input).unwrap(),
+            Range::parse("1.2.3").unwrap(),
+            "{input}"
+        );
+    }
+    assert!(Range::parse("foo || bar").is_err());
+}
+
+#[test]
 fn wildcard_ranges_match_and_select_like_npm() {
     let versions: Vec<Version> = ["0.0.0", "1.2.3", "2.0.0", "3.0.0-beta"]
         .into_iter()

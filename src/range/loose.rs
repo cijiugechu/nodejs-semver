@@ -44,6 +44,7 @@ pub(super) fn parse(input: &str) -> Option<Range> {
     let mut cursor = Cursor::new(input);
     let mut sets = SmallVec::new();
     loop {
+        let arm_start_len = cursor.remaining.len();
         let mut current: Option<BoundSet> = None;
         loop {
             if let Some(bound) = simple(&mut cursor) {
@@ -60,7 +61,12 @@ pub(super) fn parse(input: &str) -> Option<Range> {
                 break;
             }
         }
-        sets.extend(current);
+        if let Some(set) = current {
+            sets.push(set);
+        } else if cursor.remaining.len() == arm_start_len {
+            // Only an empty arm consumes no input. It makes the whole range match *.
+            return Some(Range::any());
+        }
         if !cursor.eat("||") {
             break;
         }

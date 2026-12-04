@@ -25,6 +25,7 @@ const RANGE_CASES: &[(&str, &str)] = &[
     ("comparator", ">=1.2.3-rc.4"),
     ("and", ">=1.2.3 <2.0.0"),
     ("or", ">=18 <20 || >=22"),
+    ("or_empty_middle", "1.2.3 || || 2.3.4"),
     ("wildcard", "1.x.x"),
     ("hyphen_wildcard", "1.0.0 - 1.0.x"),
     ("tilde", "~1.2.3"),
