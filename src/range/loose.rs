@@ -78,8 +78,7 @@ pub(super) fn parse(input: &str) -> Option<Range> {
     }
     if saw_contradiction && sets.is_empty() {
         // <0.0.0-0 is below the lowest possible SemVer version.
-        return BoundSet::at_most(Predicate::Excluding((0, 0, 0, 0).into()))
-            .map(Range::from_bound_set);
+        return Some(Range::from_bound_set(BoundSet::none()));
     }
     Range::from_parsed_sets(sets)
 }
@@ -130,6 +129,11 @@ fn primitive(cursor: &mut Cursor<'_>) -> Option<Option<BoundSet>> {
     cursor.spaces();
     let parsed = (operation, token_partial(cursor)?);
     Some(match parsed {
+        // An `x`, `X` or `*` major makes the whole version a wildcard. `>=`
+        // and `<=` then match everything, `>` matches nothing, and `=`
+        // means `*`, as in npm's `replaceXRange`.
+        (Exact | LessThanEquals, Partial { major: None, .. }) => Some(BoundSet::any()),
+        (GreaterThan, Partial { major: None, .. }) => Some(BoundSet::none()),
         (GreaterThanEquals, partial) => BoundSet::at_least(Predicate::Including(partial.into())),
         (
             GreaterThan,
@@ -229,7 +233,6 @@ fn primitive(cursor: &mut Cursor<'_>) -> Option<Option<BoundSet>> {
             Bound::Lower(Predicate::Including((major, 0, 0).into())),
             Bound::Upper(Predicate::Excluding((major + 1, 0, 0, 0).into())),
         ),
-        _ => None,
     })
 }
 

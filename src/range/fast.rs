@@ -158,6 +158,11 @@ fn primitive_range(operation: Operation, partial: Partial) -> Option<BoundSet> {
     use Operation::*;
 
     match (operation, partial) {
+        // An `x`, `X` or `*` major makes the whole version a wildcard. `>=`
+        // and `<=` then match everything, `>` matches nothing, and `=`
+        // means `*`, as in npm's `replaceXRange`.
+        (Exact | LessThanEquals, Partial { major: None, .. }) => Some(BoundSet::any()),
+        (GreaterThan, Partial { major: None, .. }) => Some(BoundSet::none()),
         (GreaterThanEquals, partial) => {
             BoundSet::at_least(Predicate::Including(partial_to_version(partial)))
         }
@@ -262,7 +267,6 @@ fn primitive_range(operation: Operation, partial: Partial) -> Option<BoundSet> {
             Bound::Lower(Predicate::Including(Version::from((major, 0, 0)))),
             Bound::Upper(Predicate::Excluding(Version::from((major + 1, 0, 0, 0)))),
         ),
-        _ => None,
     }
 }
 

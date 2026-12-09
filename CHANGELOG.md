@@ -1,5 +1,9 @@
 # `nodejs-semver` Release Changelog
 
+## Unreleased
+
+- A comparator whose major version is a wildcard now behaves as in npm: `=*`, `>=*` and `<=*` match every version, and `>*` matches none. `=*` was rejected and `<=*` matched almost nothing, and `>*` matched almost everything.
+
 <a name="8.0.1"></a>
 ## 8.0.1 (2026-12-04)
 

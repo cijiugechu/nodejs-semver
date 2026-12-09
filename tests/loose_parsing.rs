@@ -295,3 +295,21 @@ fn wildcard_ranges_match_and_select_like_npm() {
             .satisfies(&Version::parse("0.0.0-alpha").unwrap())
     );
 }
+
+#[test]
+fn matches_wildcard_with_operator_in_loose_ranges() {
+    for (range, expected) in [
+        ("foo =*", true),
+        ("foo <=x", true),
+        ("foo >=*", true),
+        ("foo >*", false),
+        ("foo <2.1.1 <=x", true),
+    ] {
+        let parsed = Range::parse(range).expect(range);
+        assert_eq!(
+            parsed.satisfies(&Version::parse("1.2.3").unwrap()),
+            expected,
+            "{range}"
+        );
+    }
+}
